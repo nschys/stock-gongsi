@@ -22,6 +22,7 @@
   const fmtTime = (iso) => new Date(iso).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
   const fmtDay = (iso) => new Date(iso).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" });
   const fmtShortDate = (d) => { const [, m, day] = d.split("-"); return `${+m}/${+day}`; };
+  const localDate = (d = new Date()) => new Date(d).toLocaleDateString("sv-SE"); // YYYY-MM-DD, 내 시간대
   const dir = (v) => (v > 0 ? "up" : v < 0 ? "down" : "flat");
   const parseNum = (s) => {
     const n = Number(String(s).replace(/[,\s₩$]/g, ""));
@@ -91,6 +92,8 @@
         <div class="post-head">
           <span class="nick">${esc(p.nickname)}</span>
           <span class="time">${fmtTime(p.created_at)}</span>
+          ${p.traded_on && p.traded_on < localDate(p.created_at)
+            ? `<span class="late"><b>${fmtShortDate(p.traded_on)} ${p.side === "BUY" ? "매수" : "매도"}</b> · 뒷북공시</span>` : ""}
           ${mine ? `<button type="button" class="del" data-del="${p.id}" aria-label="공시 삭제">삭제</button>` : ""}
         </div>
         <div class="post-body">
@@ -224,6 +227,24 @@
   });
   $("symbolInput").addEventListener("blur", () => setTimeout(hideSuggest, 150));
 
+  // ── 거래일 ──
+  function resetDate() {
+    const today = localDate();
+    const min = new Date(); min.setDate(min.getDate() - 365);
+    Object.assign($("dateInput"), { max: today, min: localDate(min), value: today });
+    showDate();
+  }
+  function showDate() {
+    const v = $("dateInput").value, today = localDate();
+    const past = !!v && v !== today;
+    $("dateLabel").textContent = past ? `📅 ${fmtShortDate(v)}` : "📅 오늘";
+    $("dateInput").closest(".date-pick").classList.toggle("past", past);
+  }
+  $("dateInput").addEventListener("change", () => {
+    if (!$("dateInput").value) $("dateInput").value = localDate(); // 지우기 누르면 오늘로
+    showDate();
+  });
+
   function formError(msg) {
     const m = $("formMsg");
     m.textContent = msg; m.hidden = !msg;
@@ -246,14 +267,18 @@
     const qty = parseNum($("qtyInput").value);
     if (!price) return formError("단가를 숫자로 입력하세요.");
     if (!qty) return formError("수량을 숫자로 입력하세요.");
+    const traded_on = $("dateInput").value || localDate();
+    if (traded_on > localDate()) return formError("거래일은 오늘이나 지난 날짜만 고를 수 있어요.");
+    if (traded_on < $("dateInput").min) return formError("거래일은 최근 1년 안에서 골라 주세요.");
 
     $("submitBtn").disabled = true;
     try {
       await state.api.createPost({
-        market: state.market, symbol: s.symbol, name: s.name, side: state.side, price, qty,
+        market: state.market, symbol: s.symbol, name: s.name, side: state.side, price, qty, traded_on,
       });
       state.picked = null;
       ["symbolInput", "priceInput", "qtyInput"].forEach((id) => ($(id).value = ""));
+      resetDate();
       render.done = false; // 내 글은 항상 맨 아래로 스크롤
       await reload();
     } catch (e) {
@@ -312,6 +337,7 @@
     state.api = demo ? makeDemoBackend() : makeSupabaseBackend(cfg);
     $("demoBadge").hidden = !demo;
     $("priceInput").placeholder = "단가 (원)";
+    resetDate();
 
     const code = location.hash.replace(/^#/, "").trim();
     if (!demo && !code) return fatal("초대 링크로만 들어올 수 있어요. 방에 있는 친구에게 링크를 받아 주세요.");

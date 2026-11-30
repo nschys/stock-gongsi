@@ -31,8 +31,10 @@ create table if not exists posts (
   side       text not null check (side in ('BUY', 'SELL')),
   price      numeric(18, 4) not null check (price > 0),
   qty        numeric(18, 4) not null check (qty > 0),
+  traded_on  date,                -- 거래일 (비우면 서버가 오늘로 채움)
   created_at timestamptz not null default now()
 );
+alter table posts add column if not exists traded_on date;  -- 기존 DB 호환
 create index if not exists posts_room_created on posts (room_id, created_at desc);
 
 create table if not exists reactions (
@@ -94,11 +96,15 @@ end $$;
 -- 글·반응의 작성자와 닉네임은 서버가 채움 (사칭 방지)
 create or replace function fill_author() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare rid uuid;
+declare rid uuid; today date := (now() at time zone 'Asia/Seoul')::date;
 begin
   new.user_id := auth.uid();
   if tg_table_name = 'posts' then
     rid := new.room_id;
+    new.traded_on := coalesce(new.traded_on, today);
+    if new.traded_on > today or new.traded_on < today - 366 then
+      raise exception 'invalid trade date';
+    end if;
   else
     select room_id into rid from posts where id = new.post_id;
   end if;

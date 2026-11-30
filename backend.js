@@ -94,7 +94,9 @@ function makeSupabaseBackend(cfg) {
     },
 
     async createPost(p) {
-      must(await sb.from("posts").insert({ ...p, room_id: room.id }));
+      const { error } = await sb.from("posts").insert({ ...p, room_id: room.id });
+      if (error && /invalid trade date/.test(error.message)) throw new Error("거래일은 최근 1년 안, 오늘까지만 고를 수 있어요.");
+      if (error) throw new Error(error.message);
     },
 
     async deletePost(id) {
@@ -143,6 +145,7 @@ function makeDemoBackend() {
     { id: 4, user_id: "u2", nickname: "단타요정", market: "US", symbol: "TSLA", name: "Tesla, Inc.", side: "BUY", price: 388.5, qty: 3.5, created_at: ago(40) },
     { id: 5, user_id: "u1", nickname: "존버왕", market: "KR", symbol: "000660", name: "SK하이닉스", side: "SELL", price: 540000, qty: 5, created_at: ago(12) },
     { id: 6, user_id: "u3", nickname: "물타기장인", market: "KR", symbol: "247540", name: "에코프로비엠", side: "BUY", price: 128300, qty: 10, created_at: ago(3) },
+    { id: 7, user_id: "u2", nickname: "단타요정", market: "KR", symbol: "000660", name: "SK하이닉스", side: "BUY", price: 498000, qty: 2, traded_on: new Date(Date.now() - 6 * 86400000).toLocaleDateString("sv-SE"), created_at: ago(1) },
   ];
   const reactions = [
     { post_id: 1, user_id: "u2", kind: "envy", nickname: "단타요정" },

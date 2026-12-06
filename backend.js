@@ -146,6 +146,8 @@ function makeDemoBackend() {
     { id: 5, user_id: "u1", nickname: "존버왕", market: "KR", symbol: "000660", name: "SK하이닉스", side: "SELL", price: 540000, qty: 5, created_at: ago(12) },
     { id: 6, user_id: "u3", nickname: "물타기장인", market: "KR", symbol: "247540", name: "에코프로비엠", side: "BUY", price: 128300, qty: 10, created_at: ago(3) },
     { id: 7, user_id: "u2", nickname: "단타요정", market: "KR", symbol: "000660", name: "SK하이닉스", side: "BUY", price: 498000, qty: 2, traded_on: new Date(Date.now() - 6 * 86400000).toLocaleDateString("sv-SE"), created_at: ago(1) },
+    { id: 8, user_id: "u1", nickname: "존버왕", market: "KR", symbol: "005930", name: "삼성전자", side: "BUY", price: 181000, qty: 10, created_at: ago(60 * 8) },
+    { id: 9, user_id: "u1", nickname: "존버왕", market: "KR", symbol: "005930", name: "삼성전자", side: "SELL", price: 188000, qty: 15, created_at: ago(60 * 2) },
   ];
   const reactions = [
     { post_id: 1, user_id: "u2", kind: "envy", nickname: "단타요정" },

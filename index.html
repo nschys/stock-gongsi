@@ -19,6 +19,15 @@
     </div>
   </header>
 
+  <nav class="views" aria-label="보기">
+    <div class="seg view-seg" role="radiogroup" aria-label="보기 방식">
+      <button type="button" data-view="feed" class="on">기록</button>
+      <button type="button" data-view="latest">최종매매</button>
+      <button type="button" data-view="pos">포지션</button>
+    </div>
+    <select id="whoSelect" aria-label="사람별 보기"><option value="">모두</option></select>
+  </nav>
+
   <main id="feed" class="feed" aria-live="polite">
     <p class="empty" id="emptyMsg" hidden>아직 공시가 없어요. 첫 매매를 공시해 보세요.</p>
   </main>

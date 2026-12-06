@@ -10,6 +10,11 @@
     api: null, me: null, room: null,
     posts: [], reactions: [], closes: new Map(),
     market: "KR", side: "BUY", picked: null,
+    view: "feed", who: "", // 보기 방식(feed/latest/pos), 사람 필터(user_id, 빈 값 = 모두)
+  };
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
   };
 
   // ── 숫자·날짜 표시 ──────────────────────────────────
@@ -60,7 +65,39 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ── 피드 그리기 ────────────────────────────────────
+  // 거래 순서: 거래일 → 공시 시각
+  const tradeDay = (p) => p.traded_on || localDate(p.created_at);
+  const byTrade = (a, b) => tradeDay(a).localeCompare(tradeDay(b)) || a.created_at.localeCompare(b.created_at);
+
+  function visiblePosts() {
+    let list = state.who ? state.posts.filter((p) => p.user_id === state.who) : state.posts;
+    if (state.view === "latest") {
+      // 사람·종목마다 가장 최근 거래 하나만
+      const last = new Map();
+      for (const p of [...list].sort(byTrade)) last.set(p.user_id + "|" + p.market + "|" + p.symbol, p);
+      const keep = new Set(last.values());
+      list = list.filter((p) => keep.has(p));
+    }
+    return list;
+  }
+
+  function renderWho() {
+    const sel = $("whoSelect");
+    const names = new Map();
+    for (const p of state.posts) names.set(p.user_id, p.nickname); // 최근 닉네임이 남음
+    if (state.who && !names.has(state.who)) names.set(state.who, "(글 없음)");
+    const opts = [`<option value="">모두</option>`].concat([...names].map(([id, n]) =>
+      `<option value="${esc(id)}">${esc(n)}${id === state.me.id ? " (나)" : ""}</option>`));
+    const html = opts.join("");
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    sel.value = state.who;
+    sel.classList.toggle("on", !!state.who);
+  }
+
   function render() {
+    renderWho();
+    setSeg("view", state.view);
+    if (state.view === "pos") return renderPositions();
     const feed = $("feed");
     const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
     const byPost = new Map();
@@ -70,7 +107,8 @@
     }
     let lastDay = "";
     const parts = [];
-    for (const p of state.posts) {
+    const list = visiblePosts();
+    for (const p of list) {
       const day = fmtDay(p.created_at);
       if (day !== lastDay) { parts.push(`<div class="day">${day}</div>`); lastDay = day; }
       const mine = p.user_id === state.me.id;
@@ -111,10 +149,109 @@
         ${whoLine}
       </article>`);
     }
-    feed.querySelectorAll(".day, .post").forEach((n) => n.remove());
+    clearFeed();
     feed.insertAdjacentHTML("beforeend", parts.join(""));
-    $("emptyMsg").hidden = state.posts.length > 0;
+    showEmpty(list.length ? "" : state.who ? "이 사람은 아직 공시가 없어요." : "아직 공시가 없어요. 첫 매매를 공시해 보세요.");
     if (nearBottom || !render.done) feed.scrollTop = feed.scrollHeight;
+    render.done = true;
+  }
+
+  function clearFeed() { $("feed").querySelectorAll(".day, .post, .pos-card, .pos-sub").forEach((n) => n.remove()); }
+  function showEmpty(msg) { $("emptyMsg").textContent = msg; $("emptyMsg").hidden = !msg; }
+
+  // ── 포지션: 평균단가 방식 ──
+  // 매수: 수량·원가 누적 / 매도: 평균단가로 원가를 빼고 차액을 실현손익으로.
+  // 매수 기록보다 많이 판 수량은 계산에서 빼고 표시만 함 (공시 전에 샀던 물량).
+  function positions(posts) {
+    const map = new Map();
+    for (const p of [...posts].sort(byTrade)) {
+      const k = p.user_id + "|" + p.market + "|" + p.symbol;
+      let x = map.get(k);
+      if (!x) map.set(k, x = { user_id: p.user_id, market: p.market, symbol: p.symbol, name: p.name,
+        qty: 0, cost: 0, realized: 0, unmatched: 0, last: p });
+      const price = +p.price, qty = +p.qty;
+      x.name = p.name; x.last = p;
+      if (p.side === "BUY") { x.qty += qty; x.cost += price * qty; continue; }
+      const sell = Math.min(qty, x.qty);
+      if (sell > 0) {
+        const avg = x.cost / x.qty;
+        x.realized += (price - avg) * sell;
+        x.cost -= avg * sell; x.qty -= sell;
+        if (x.qty < 1e-9) { x.qty = 0; x.cost = 0; }
+      }
+      x.unmatched += qty - sell;
+    }
+    return [...map.values()];
+  }
+
+  const sumByMarket = (rows, f) => {
+    const t = { KR: 0, US: 0 };
+    for (const r of rows) { const v = f(r); if (v != null) t[r.market] += v; }
+    return t;
+  };
+  const fmtTotals = (t) => ["KR", "US"].filter((m) => Math.abs(t[m]) > 1e-9)
+    .map((m) => `<b class="${dir(t[m])}">${fmtSigned(t[m], m)}</b>`).join(" · ");
+
+  function renderPositions() {
+    const feed = $("feed");
+    const posts = state.who ? state.posts.filter((p) => p.user_id === state.who) : state.posts;
+    const all = positions(posts);
+    const users = new Map();
+    for (const x of all) {
+      if (!users.has(x.user_id)) users.set(x.user_id, { nick: x.last.nickname, rows: [], at: "" });
+      const u = users.get(x.user_id);
+      u.rows.push(x);
+      if (x.last.created_at > u.at) { u.at = x.last.created_at; u.nick = x.last.nickname; }
+    }
+    // 내 카드 먼저, 그다음 최근에 공시한 사람 순
+    const order = [...users].sort(([a, ua], [b, ub]) =>
+      (b === state.me.id) - (a === state.me.id) || ub.at.localeCompare(ua.at));
+
+    const parts = [];
+    for (const [uid, u] of order) {
+      const open = u.rows.filter((x) => x.qty > 0).map((x) => {
+        const c = state.closes.get(x.market + ":" + x.symbol);
+        const avg = x.cost / x.qty;
+        const close = c ? +c.close : null;
+        return { ...x, avg, close, date: c && c.trade_date, pl: close == null ? null : (close - avg) * x.qty,
+          value: (close ?? avg) * x.qty };
+      }).sort((a, b) => (a.market === b.market ? b.value - a.value : a.market === "KR" ? -1 : 1));
+      const closed = u.rows.filter((x) => x.qty === 0);
+
+      const unreal = sumByMarket(open, (x) => x.pl);
+      const real = sumByMarket(u.rows, (x) => x.realized);
+      const sum = [fmtTotals(unreal) && `평가 ${fmtTotals(unreal)}`, fmtTotals(real) && `실현 ${fmtTotals(real)}`]
+        .filter(Boolean).join(" / ");
+
+      const flag = (m) => (m === "KR" ? "🇰🇷" : "🇺🇸");
+      const rowsHtml = open.map((x) => {
+        const pl = x.pl == null ? `<div class="pos-pl flat">종가 수집 전</div>`
+          : `<div class="pos-pl ${dir(x.pl)}">${fmtPct(x.close / x.avg - 1)}<small>${fmtSigned(x.pl, x.market)}</small></div>`;
+        return `<div class="pos-row">
+          <div class="pos-name"><span class="flag">${flag(x.market)}</span><b>${esc(x.name)}</b><span class="code">${esc(x.symbol)}</span></div>
+          ${pl}
+          <div class="pos-detail">${fmtQty(x.qty)}주 · 평단 ${fmtPrice(x.avg, x.market)}${x.close != null ? ` · ${fmtShortDate(x.date)} 종가 ${fmtPrice(x.close, x.market)}` : ""}${x.unmatched ? ` · 기록 전 물량 ${fmtQty(x.unmatched)}주 매도` : ""}</div>
+        </div>`;
+      }).join("");
+      const closedHtml = closed.map((x) => {
+        const known = x.realized !== 0 || x.unmatched === 0;
+        return `<div class="pos-row pos-closed">
+          <div class="pos-name"><span class="flag">${flag(x.market)}</span><b>${esc(x.name)}</b><span class="code">${esc(x.symbol)}</span></div>
+          <div class="pos-pl ${known ? dir(x.realized) : "flat"}">${known ? `실현<small>${fmtSigned(x.realized, x.market)}</small>` : "—"}</div>
+          <div class="pos-detail">전량 매도 · ${fmtShortDate(tradeDay(x.last))}${x.unmatched ? ` · 매수 기록 없는 매도 ${fmtQty(x.unmatched)}주` : ""}</div>
+        </div>`;
+      }).join("");
+
+      parts.push(`<section class="pos-card ${uid === state.me.id ? "mine" : ""}">
+        <div class="pos-head"><span class="nick">${esc(u.nick)}</span>${sum ? `<span class="pos-sum">${sum}</span>` : ""}</div>
+        ${rowsHtml || `<p class="pos-sub">보유 중인 종목 없음</p>`}
+        ${closedHtml ? `<p class="pos-sub">정리한 종목</p>${closedHtml}` : ""}
+      </section>`);
+    }
+    clearFeed();
+    feed.insertAdjacentHTML("beforeend", parts.join(""));
+    showEmpty(parts.length ? "" : "아직 공시가 없어요.");
+    if (!render.done) feed.scrollTop = 0;
     render.done = true;
   }
 
@@ -163,6 +300,21 @@
       try { await state.api.deletePost(+del.dataset.del); } catch (e) { toast("삭제 실패: " + e.message); }
       scheduleReload();
     }
+  });
+
+  // ── 보기 전환 ──
+  document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+    if (state.view === b.dataset.view) return;
+    state.view = b.dataset.view;
+    store.set("gongsi.view", state.view);
+    render.done = false;
+    render();
+  }));
+  $("whoSelect").addEventListener("change", () => {
+    state.who = $("whoSelect").value;
+    store.set("gongsi.who", state.who);
+    render.done = false;
+    render();
   });
 
   // ── 입력창 ────────────────────────────────────────
@@ -279,6 +431,7 @@
       state.picked = null;
       ["symbolInput", "priceInput", "qtyInput"].forEach((id) => ($(id).value = ""));
       resetDate();
+      if (state.who && state.who !== state.me.id) { state.who = ""; store.set("gongsi.who", ""); }
       render.done = false; // 내 글은 항상 맨 아래로 스크롤
       await reload();
     } catch (e) {
@@ -338,6 +491,9 @@
     $("demoBadge").hidden = !demo;
     $("priceInput").placeholder = "단가 (원)";
     resetDate();
+    const v = store.get("gongsi.view");
+    if (["feed", "latest", "pos"].includes(v)) state.view = v;
+    state.who = store.get("gongsi.who") || "";
 
     const code = location.hash.replace(/^#/, "").trim();
     if (!demo && !code) return fatal("초대 링크로만 들어올 수 있어요. 방에 있는 친구에게 링크를 받아 주세요.");
